@@ -51,7 +51,7 @@
     return isoDay(d);
   }
 
-  let BT, TD, DT, INV, TR, SC;
+  let BT, TD, DT, INV, TR, SC, DPK;
 
   const PERIOD_LABEL = {
     train: ['Training', 'used to shortlist'],
@@ -1003,7 +1003,8 @@
     for (const panel of document.querySelectorAll('[data-panel]')) panel.hidden = panel.dataset.panel !== name;
     for (const btn of document.querySelectorAll('[data-tab]')) btn.setAttribute('aria-selected', String(btn.dataset.tab === name));
     store.set(KEYS.tab, name);
-    if (name === 'live') { window.DayUI?.startLive(); window.ScanUI?.start(); } else { window.DayUI?.stopLive(); window.ScanUI?.stop(); }
+    if (name === 'live') { window.DayUI?.startLive(); window.ScanUI?.start(); window.PickUI?.start(); }
+    else { window.DayUI?.stopLive(); window.ScanUI?.stop(); window.PickUI?.stop(); }
     if (scroll) $('#tabs').scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
@@ -1016,6 +1017,7 @@
     };
     window.LiveChart?.init(helpers);
     window.ScanUI?.init(helpers, SC);
+    window.PickUI?.init(helpers, DPK);
     window.DayUI?.init(helpers, DT);
     window.InvestUI?.init(helpers, INV);
     window.CheckUI?.init(helpers);
@@ -1093,9 +1095,10 @@
         return r.json();
       });
       // day trading is optional: the page works without it until its first test has run
-      [BT, TD, DT, INV, TR, SC] = await Promise.all([get('data/backtest.json'), get('data/today.json'),
+      [BT, TD, DT, INV, TR, SC, DPK] = await Promise.all([get('data/backtest.json'), get('data/today.json'),
         get('data/daytrade.json').catch(() => null), get('data/invest.json').catch(() => null),
-        get('data/track.json').catch(() => null), get('data/scan.json').catch(() => null)]);
+        get('data/track.json').catch(() => null), get('data/scan.json').catch(() => null),
+        get('data/daypick.json').catch(() => null)]);
     } catch (err) {
       $('#dataLine').innerHTML = `<span class="error">Could not load the price data (${esc(err.message)}). Try again in a minute.</span>`;
       return;
