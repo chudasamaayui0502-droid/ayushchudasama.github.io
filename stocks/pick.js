@@ -160,7 +160,8 @@
         ? ` → ${r.state === 'stop' ? `stop-loss at ${r.exitTime}` : 'closed at 3:10 PM'}, <b class="${G.cls(r.pnl)}">${G.signedInr(r.pnl, 0)}</b> after charges` : ''}.</p>` : '';
       const holiday = !c.weekend && c.min > 9 * 60 + 25 && s && s.day !== c.day;  // no session today
       const when = c.weekend || holiday || c.min > 15 * 60 + 30 ? 'the next trading day' : 'today';
-      const stale = s && s.day === c.day && DP.inputs.as_of !== s.prev;
+      // stale: older than the session before today (after the evening update they are for tomorrow: fine)
+      const stale = s && s.day === c.day && DP.inputs.as_of < s.prev;
       return `${past}${holiday ? '<p>No trading today (a market holiday?).</p>' : ''}<h2>Picked at about 9:31 AM ${when}</h2>
         ${stale ? `<p class="error">Last night's numbers are from ${G.fmtDay(DP.inputs.as_of)}, not the session before today, so today's pick can't be made.</p>`
           : `<p>At 9:31 the page reads the first 15 minutes of the ${DP.inputs.stocks.length} most traded stocks, works out ${DP.features.length} numbers for each,
