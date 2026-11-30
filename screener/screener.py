@@ -1458,6 +1458,7 @@ def main(argv=None) -> int:
     ap.add_argument("--cache", action="store_true", help="reuse today's downloaded market data (for development)")
     args = ap.parse_args(argv)
 
+    import daypick as DP
     import daytrade as DT
     import invest as INV
     import market as MK
@@ -1465,6 +1466,7 @@ def main(argv=None) -> int:
 
     bt_path, inv_path, dt_path = OUT_DIR / "backtest.json", OUT_DIR / "invest.json", OUT_DIR / "daytrade.json"
     today_path, scan_path, track_path = OUT_DIR / "today.json", OUT_DIR / "scan.json", OUT_DIR / "track.json"
+    daypick_path = OUT_DIR / "daypick.json"
     full = args.mode == "full" or not bt_path.exists()
 
     # every NSE stock's daily chart, from Moneycontrol (official NSE daily prices)
@@ -1572,9 +1574,20 @@ def main(argv=None) -> int:
     # the whole-market scan and the live scanner's list
     liq = MK.liquid(big)
     live_syms = MK.turnover(big)[liq].sort_values(ascending=False).index[:MK.LIVE_SIZE].tolist()
-    ip_scan = MK.download_intraday(live_syms)
+    # (a year of 5-minute prices on the weekly run, for the daily pick's test; about 6 weeks otherwise)
+    ip_scan = MK.download_intraday(live_syms, days=DP.HISTORY_DAYS if full else DP.RECENT_DAYS)
     curve = MK.volume_curve(ip_scan) or MK.DEFAULT_CURVE
     write_json(scan_path, MK.payload(big, base, names, test_now, curve, len(ip_scan.symbols) if ip_scan is not None else 0))
+
+    # the day's best intraday trade (picked live at 9:30 on the page): its test, practice record and inputs
+    n5 = DT.fetch_bars(DT.INDEX_SYMBOLS["nifty"], DP.HISTORY_DAYS if full else DP.RECENT_DAYS, kind="index")
+    nifty_ip = DT.to_sessions({"NIFTY": n5}) if n5 is not None and len(n5) else None
+    next_day = str((big.dates[-1] + pd.offsets.BDay(1)).date())
+    actions = DT.fetch_corporate_actions(big.dates[-1].date(), big.dates[-1].date() + dt.timedelta(days=7)) or []
+    skip = {sym for sym, day, _ in actions if day == next_day}
+    pick = DP.update(daypick_path, full, ip_scan, nifty_ip, DT.to_daily(raw, live_syms), nifty_daily, industry, skip)
+    if pick:
+        write_json(daypick_path, pick)
 
     # the tool's own record: today's buy list saved, and everything saved so far followed
     if bt_path.exists():

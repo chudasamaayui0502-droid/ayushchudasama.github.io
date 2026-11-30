@@ -300,3 +300,10 @@ tr[data-chart]:focus { outline: 2px solid var(--accent); outline-offset: -2px; }
   .lw-chart { height: 52vh; }
   .scan-name { max-width: 8rem; }
 }
+
+/* Best trade of the day */
+.pick-card h2 { margin-top: 0.4rem; }
+.pick-big { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px 10px; margin: 0.6rem 0; }
+.pick-big .badge { font-size: 13px; padding: 4px 12px; }
+.pick-sym { font-family: 'Bebas Neue', sans-serif; font-size: 2.2rem; letter-spacing: 1px; line-height: 1; }
+.pick-big small { color: var(--muted); flex-basis: 100%; }
