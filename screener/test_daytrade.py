@@ -465,7 +465,8 @@ def test_run_backtest_end_to_end():
                                               for a in (daily.open, daily.high, daily.low, daily.close, daily.volume)), {})
     res = D.run_backtest(ip, daily, nifty, nd, p, {}, log=lambda *a: None)
     json.dumps(S._round(res), allow_nan=False)
-    assert res["combos_tested"] == len(D.all_setups()) * len(D.STOPS) * len(D.TARGETS)
+    assert res["combos_tested"] == len(D.all_setups(buys_only=True)) * len(D.STOPS) * len(D.TARGETS)
+    assert all(s["side"] > 0 and "short" not in s["desc"].lower() for s in res["setups"].values())  # no short-selling
     assert len(res["buckets"]) == len(S.CAPITALS) * len(D.MARGINS) * (1 + len(D.TARGET_CHOICES))
     choices = {"best", *(str(round(t * 100)) for t in D.TARGET_CHOICES)}
     assert {b["target"] for b in res["buckets"]} == choices

@@ -384,11 +384,16 @@ FILTERS = {
 }
 
 
-def all_setups() -> list[Setup]:
+def all_setups(buys_only: bool = False) -> list[Setup]:
+    """Every setup, alone and with each market filter. The page's plans use buys only (no short-selling)."""
     out = []
     for st in base_setups():
+        if buys_only and st.side < 0:
+            continue
         out.append(st)
         for fid, (fname, cond) in FILTERS.items():
+            if st.side > 0:
+                cond = cond.split(" (below")[0]
             out.append(Setup(**{**st.__dict__, "id": f"{st.id}@{fid}", "name": f"{st.name} + {fname}",
                                 "desc": f"{st.desc} Only when {cond}.", "filter": fid}))
     return out
@@ -769,7 +774,7 @@ def run_backtest(ip: Intraday, daily: Daily, nifty: Intraday | None, nifty_daily
     prev["skip"] = skip_days(ip, daily, p)
     mkt = market_from(nifty, nifty_daily, ip.dates)
     bounds = periods_for(ip.dates)
-    setups = all_setups()
+    setups = all_setups(buys_only=True)
     trades, setup_stats, long_run = {}, {}, {}
     for st in setups:
         en = entries(st, ip, prev, mkt)

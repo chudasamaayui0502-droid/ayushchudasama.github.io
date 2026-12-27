@@ -141,8 +141,8 @@
     $('#daySettings').innerHTML = `<div class="card">
       <span class="label">Day trading · same-day trades</span>
       <h2>Buy and sell on the same day</h2>
-      <p>A day trade is opened and closed between 9:15 AM and 3:20 PM, as an <b>Intraday</b> order on Groww. You can also
-        <b>short-sell</b>: sell first and buy back later the same day, to profit when the price falls.</p>
+      <p>A day trade is opened and closed between 9:15 AM and 3:20 PM, as an <b>Intraday</b> order on Groww.
+        Every plan here buys first and sells later the same day; none short-sells.</p>
       <p class="label" style="margin-top:.8rem">Groww’s intraday margin</p>
       <div class="chips" id="marginChips">${chips}</div>
       <p class="label" style="margin-top:.8rem">Target</p>
@@ -399,7 +399,7 @@
     const time = prefill.time || (phase(n) === 'open' ? n.time.slice(0, 5) : '09:20');
     slot.innerHTML = `<form class="trade-form" autocomplete="off">
       <label>Stock<select name="sym" required>${syms.map(s => `<option value="${G.esc(s)}"${s === sym ? ' selected' : ''}>${G.esc(s)} · ${G.esc(G.TD.stocks[s].name)}</option>`).join('')}</select></label>
-      <label>Direction<select name="side"><option value="1">Buy first</option><option value="-1"${prefill.side === -1 ? ' selected' : ''}>Short-sell first</option></select></label>
+      ${prefill.side === -1 ? '<label>Direction<select name="side"><option value="1">Buy first</option><option value="-1" selected>Short-sell first</option></select></label>' : '<input type="hidden" name="side" value="1" />'}
       <label>Date<input name="date" type="date" required value="${G.esc(prefill.date || n.day)}" /></label>
       <label>Time in (HH:MM)<input name="time" type="time" required min="09:15" max="15:30" value="${G.esc(time)}" /></label>
       <label>Price (₹)<input name="price" type="number" inputmode="decimal" step="any" min="0.01" required value="${prefill.price ?? G.TD.stocks[sym].close}" /></label>
@@ -448,8 +448,8 @@
       <span class="label">How day trading was tested</span>
       <h2>${DT.combos_tested.toLocaleString('en-IN')} combinations on every 5-minute price</h2>
       <ul class="plain">
-        <li><b>${n} setups</b> (gaps at the open, breaks of yesterday’s high or low, opening-range breakouts, a rebound), buying and
-          short-selling, each on its own and with 2 market filters (the Nifty 50 above its opening price at that moment, or above its 20-day
+        <li><b>${n} setups</b> (gaps at the open, breaks of yesterday’s high or low, opening-range breakouts, a rebound), all of them buys,
+          each on its own and with 2 market filters (the Nifty 50 above its opening price at that moment, or above its 20-day
           average), × ${g.stops.length} stop-losses (${g.stops.map(x => pct1(x) + '%').join(', ')}) × ${g.targets.length} targets
           (${g.targets.map(x => x ? pct1(x) + '%' : 'none').join(', ')}), on the ${DT.n_stocks} most-traded NSE stocks over ${DT.sessions} trading days.</li>
         <li><b>Real orders:</b> trades at the open are entered at ${g.entry_time} AM, once the official opening price is known. Breakouts fill at the
