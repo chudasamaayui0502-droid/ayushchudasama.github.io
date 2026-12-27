@@ -61,9 +61,9 @@
   const KIND = { 2: ['Target', 'up'], 1: ['Stop-loss', 'down'], 0: ['Time up', ''], '-1': ['Still open', ''] };
   const VERDICTS = {
     good: ['good', 'Passed every test',
-      'It made money in the final test, beat simply holding the Nifty 50 ETF, and did better than most random picks with the same rules. Past results still don’t guarantee future profit.'],
+      'It made money in the final test, beat simply holding the Nifty 50 ETF, and did better than at least 95% of random picks with the same rules. Past results still don’t guarantee future profit.'],
     luck: ['warn', 'Made money, but it may be luck',
-      'It made money in the final test, but random stock picks with the same target and stop-loss often did about as well. The profit may have come from the market rising, not from the pattern.'],
+      'It made money in the final test, but too many random stock picks with the same target and stop-loss did as well or better (a real edge should beat at least 95% of them). The profit may have come from the market rising, not from the pattern.'],
     below_index: ['warn', 'Made less than the Nifty 50 ETF',
       'It made money in the final test, but simply buying the Nifty 50 ETF (NIFTYBEES) and holding it did better, with no work and fewer charges.'],
     unproven: ['bad', 'No strategy passed at this amount',

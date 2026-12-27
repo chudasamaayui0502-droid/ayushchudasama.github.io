@@ -143,7 +143,7 @@ def test_practice_record_never_uses_hindsight_and_keeps_old_entries(w, tmp_path,
     monkeypatch.setattr(P, "MIN_FIT_ROWS", 500)
     path = tmp_path / "daypick.json"
     trained = P.update(path, True, *cut(ip, nip, daily, nd, 5)[:2], cut(ip, nip, daily, nd, 5)[2], cut(ip, nip, daily, nd, 5)[3],
-                       ind, set(), log=lambda *a: None)
+                       ind, set(), fo=list(ip.symbols), log=lambda *a: None)
     assert trained["record"] == [] and trained["model"]["trained"]["to"] == str(ip.dates[-6].date())
     path.write_text(json.dumps(trained))
     later = P.update(path, False, ip, nip, daily, nd, ind, {"S01"}, log=lambda *a: None)
@@ -163,6 +163,27 @@ def test_practice_record_never_uses_hindsight_and_keeps_old_entries(w, tmp_path,
     assert inp["as_of"] == str(daily.dates[-1].date()) and len(inp["stocks"]) == 40
     assert {r[0] for r in inp["stocks"] if r[-1]} == {"S01"}
     json.dumps(later, allow_nan=False)
+
+
+def test_picks_only_fo_stocks_and_keeps_the_earlier_record_apart(w, tmp_path, monkeypatch):
+    ip, nip, daily, nd, ind, *_ = w
+    monkeypatch.setattr(P, "FIRST_TEST", 40)
+    monkeypatch.setattr(P, "MIN_FIT_ROWS", 500)
+    path, quiet = tmp_path / "daypick.json", lambda *a: None
+    c = cut(ip, nip, daily, nd, 3)
+    row = {"date": "2026-12-22", "sym": "S39", "side": -1, "pnl": 1853.0}
+    path.write_text(json.dumps({"schema": 1, "model": {"old": 1}, "test": {"old": 1}, "record": [row]}))
+    assert P.update(path, True, *c, ind, set(), fo=[], log=quiet) is None  # no list at all: leave the page as it is
+    fo = [s for s in ip.symbols if int(s[1:]) < 30]
+    out = json.loads(json.dumps(P.update(path, True, *c, ind, set(), fo=fo + ["NOTLISTED"], log=quiet), allow_nan=False))
+    assert out["earlier"] == [{"list": "the 300 most traded stocks", "record": [row]}] and out["record"] == []
+    assert "old" not in out["model"] and "old" not in out["test"]  # the old method's model and test are gone
+    assert {r[0] for r in out["inputs"]["stocks"]} == set(fo) and {d[1] for d in out["test"]["days"]} <= set(fo)
+    assert out["model"]["trained"]["rows"] <= len(fo) * len(c[0].dates)
+    path.write_text(json.dumps(out))
+    later = P.update(path, False, ip, nip, daily, nd, ind, set(), fo=[], log=quiet)  # NSE down: last night's list
+    assert later["fo"] == out["fo"] and len(later["record"]) == 3 and {r["sym"] for r in later["record"]} <= set(fo)
+    assert later["earlier"] == out["earlier"]
 
 
 NODE = shutil.which("node")
