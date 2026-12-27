@@ -1,4 +1,4 @@
-// The day's best intraday trade at 9:30 AM: the same numbers and rules as
+// The day's best stock to buy for an intraday trade, at 9:21 AM: the same numbers and rules as
 // screener/daypick.py, for live 5-minute prices. No page code here, so Node can
 // check it against Python (screener/test_daypick.py).
 (function (root, factory) {
@@ -8,7 +8,7 @@
 })(typeof self !== 'undefined' ? self : this, function (DL) {
   'use strict';
 
-  const DECIDE_BARS = 3, ENTRY_BAR = 3;   // decide on 9:15-9:29, buy at the 9:30 bar's close (~9:35)
+  const DECIDE_BARS = 1, ENTRY_BAR = 1;   // decide on 9:15-9:19, buy at the 9:20 bar's close (~9:25)
   const OPEN = 9 * 60 + 15, N_BARS = 76, IST = 19800;
 
   // One session's 5-minute slots with volume, like daytrade.to_sessions: bars on the
@@ -31,7 +31,7 @@
     return s;
   }
 
-  // The first 15 minutes; null unless all three bars are there.
+  // The first DECIDE_BARS bars together; null unless all are there.
   function first15(s) {
     for (let b = 0; b < DECIDE_BARS; b++) if (s.o[b] == null || s.v[b] == null) return null;
     const o = s.o[0], c = s.c[DECIDE_BARS - 1];
@@ -57,7 +57,7 @@
       const sym = r[at('sym')], q = sess[sym] ? first15(sess[sym]) : null;
       return { sym, r, q, r15: q ? q.c / q.o - 1 : NaN, industry: r[at('industry')] || '' };
     });
-    // the move against the other stocks of its industry (3 or more with a 15-minute move)
+    // the move against the other stocks of its industry (3 or more with a first move)
     const groups = {};
     for (const x of rows) if (x.industry && isFinite(x.r15)) (groups[x.industry] = groups[x.industry] || []).push(x);
     for (const x of rows) {
@@ -96,39 +96,38 @@
       }
       out.push({ sym: x.sym, ok, pred, price, gap, x: feats });
     }
-    const good = out.filter(o => o.ok).sort((a, b) => Math.abs(b.pred) - Math.abs(a.pred) || (a.sym < b.sym ? -1 : 1));
-    const pick = good.length ? { ...good[0], side: good[0].pred > 0 ? 1 : -1 } : null;
+    const good = out.filter(o => o.ok).sort((a, b) => b.pred - a.pred || (a.sym < b.sym ? -1 : 1));
+    const pick = good.length ? good[0] : null;   // the highest expected move: buys only
     return { rows: out, ranked: good, pick, nGap, nR15, counted: good.length };
   }
   const DAILY_NAMES = ['ret1', 'ret5', 'ret20', 'ret60', 'd20', 'd50', 'd200', 'rsi2', 'rsi14', 'atr', 'pos', 'rvold', 'hi52', 'lo52', 'nr7'];
 
-  // Follow the trade like the test: in at the 9:30 bar's close, stop-loss from the
-  // next bar (a level jumped over fills at that bar's open), out at 3:10 PM.
-  function follow(s, side, stop, final = false, value = 10000) {
+  // Follow the trade like the test: bought at the 9:20 bar's close; from the next bar, sold
+  // when the price falls `stop` below its highest price since the buy (a level jumped over
+  // fills at that bar's open), else at 3:10 PM. stopPx: the price to sell at right now.
+  function follow(s, stop, final = false, value = 10000) {
     let last = -1;
     for (let b = N_BARS - 1; b >= 0; b--) if (s.c[b] != null) { last = b; break; }
     const out = { last, now: last >= 0 ? s.c[last] : null };
-    // the 9:30 bar is finished once a later bar exists (or the session is over)
+    // the entry bar is finished once a later bar exists (or the session is over)
     if (s.c[ENTRY_BAR] == null || (last <= ENTRY_BAR && !final)) return { ...out, state: 'waiting' };
-    const e = s.c[ENTRY_BAR] * (1 + DL.SLIPPAGE * side);
-    const sp = e * (1 - side * stop);
-    const done = (px, b, state) => {
-      const p = px * (1 - DL.SLIPPAGE * side), sh = DL.sharesFor(value, e);
-      return { ...out, state, entry: e, stopPx: sp, px: p, exitTime: DL.barTime(b), shares: sh, pnl: sh >= 1 ? DL.tradePnl(sh, e, p, side) : 0 };
+    const e = s.c[ENTRY_BAR] * (1 + DL.SLIPPAGE), firstStop = e * (1 - stop);
+    let sp = firstStop;
+    const result = (px, b, state) => {
+      const p = px * (1 - DL.SLIPPAGE), sh = DL.sharesFor(value, e);
+      return { ...out, state, entry: e, firstStop, stopPx: sp, px: p, exitTime: b == null ? null : DL.barTime(b), locked: sp >= e, shares: sh,
+        pnl: sh >= 1 ? DL.tradePnl(sh, e, p, 1) : 0 };
     };
     for (let b = ENTRY_BAR + 1; b < DL.EXIT_BAR && b <= last; b++) {
       if (s.l[b] == null) continue;
-      if ((side > 0 && s.l[b] <= sp) || (side < 0 && s.h[b] >= sp)) {
-        const o = s.o[b];
-        return done((side > 0 && o < sp) || (side < 0 && o > sp) ? o : sp, b, 'stop');
-      }
+      if (s.l[b] <= sp) return result(Math.min(s.o[b], sp), b, 'stop');
+      sp = Math.max(sp, s.h[b] * (1 - stop));
     }
-    if (s.o[DL.EXIT_BAR] != null) return done(s.o[DL.EXIT_BAR], DL.EXIT_BAR, 'time');
+    if (s.o[DL.EXIT_BAR] != null) return result(s.o[DL.EXIT_BAR], DL.EXIT_BAR, 'time');
     if (final) {
-      for (let b = DL.EXIT_BAR - 1; b >= 0; b--) if (s.c[b] != null) return done(s.c[b], DL.EXIT_BAR, 'time');
+      for (let b = DL.EXIT_BAR - 1; b >= 0; b--) if (s.c[b] != null) return result(s.c[b], DL.EXIT_BAR, 'time');
     }
-    const sh = DL.sharesFor(value, e);
-    return { ...out, state: 'open', entry: e, stopPx: sp, shares: sh, pnl: sh >= 1 && out.now ? DL.tradePnl(sh, e, out.now * (1 - DL.SLIPPAGE * side), side) : null };
+    return result(out.now, null, 'open');
   }
 
   return { DECIDE_BARS, ENTRY_BAR, DAILY_NAMES, slots, first15, score, follow };

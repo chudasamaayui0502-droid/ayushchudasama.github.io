@@ -70,12 +70,12 @@ def cut(ip, nip, daily, nd, k):
     return ip2, nip2, dl2, nd2
 
 
-def test_history_uses_only_the_first_15_minutes_and_earlier_days(w):
+def test_history_uses_only_the_first_minutes_and_earlier_days(w):
     ip, nip, daily, nd, ind, *_ = w
     h = P.build_history(ip, nip, daily, nd, ind)
     assert h.ok.sum() > 0.8 * h.ok.size - 40 * 30  # most stock-sessions are usable (the first ~20 lack the volume normal)
     t = len(h.dates) - 10
-    # scramble everything after 9:30 on session t and all later sessions
+    # scramble everything after the deciding bars on session t and all later sessions
     ip2 = D.Intraday(ip.dates, ip.symbols, *(a.copy() for a in (ip.O, ip.H, ip.L, ip.C, ip.V)))
     rng = np.random.default_rng(9)
     for a in (ip2.O, ip2.H, ip2.L, ip2.C):
@@ -98,26 +98,36 @@ def test_sector_move_is_against_the_other_stocks_of_its_industry():
     assert out[6] == pytest.approx(-0.01 - 0.002) and np.isnan(out[4])
 
 
-def test_trade_rules_stop_gap_through_and_3_10(w):
+def test_trade_rules_trailing_stop_and_3_10(w):
     ip, nip, daily, nd, ind, *_ = w
     h = P.build_history(ip, nip, daily, nd, ind)
     t, s = len(h.dates) - 1, 0
     for a in (h.O, h.H, h.L, h.C):
         a[t, :, s] = 100.0
     e = 100 * (1 + D.SLIPPAGE)
-    r = P.simulate(h, t, s, +1)
+    r = P.simulate(h, t, s)
     assert r["how"] == "3:10 PM" and r["exit"] == pytest.approx(100 * (1 - D.SLIPPAGE))
     sh = float(D.shares_for(P.VALUE, e))
     assert r["shares"] == sh and r["pnl"] == pytest.approx(float(D.trade_pnl(sh, e, r["exit"], 1)))
-    h.L[t, 20, s] = 98.0  # touches the 1.5% stop
-    r = P.simulate(h, t, s, +1)
+    h.L[t, P.ENTRY_BAR, s] = 90.0  # a low before the buy doesn't count
+    h.L[t, 20, s] = 98.0  # touches the first 1.5% stop
+    r = P.simulate(h, t, s)
     assert r["how"] == "stop-loss" and r["exit_time"] == D.bar_time(20)
     assert r["exit"] == pytest.approx(e * (1 - P.STOP) * (1 - D.SLIPPAGE))
-    h.O[t, 20, s] = 97.0  # opened below the stop: filled at the open
-    assert P.simulate(h, t, s, +1)["exit"] == pytest.approx(97.0 * (1 - D.SLIPPAGE))
-    h.H[t, 30, s] = 103.0
-    r = P.simulate(h, t, s, -1)  # a short-sale stops out when the price rises 1.5%
-    assert r["how"] == "stop-loss" and r["exit_time"] == D.bar_time(30)
+    h.O[t, 20, s] = 97.0  # opened below the stop: sold at the open
+    assert P.simulate(h, t, s)["exit"] == pytest.approx(97.0 * (1 - D.SLIPPAGE))
+    # the price first rose to 110: the stop moved up to 1.5% below that, and counts from the next bar
+    h.H[t, 10, s] = 110.0
+    h.O[t, 11, s], h.H[t, 11, s], h.L[t, 11, s] = 109.0, 109.0, 108.0
+    r = P.simulate(h, t, s)
+    assert r["how"] == "trailing stop" and r["exit_time"] == D.bar_time(11) and r["pnl"] > 0
+    assert r["exit"] == pytest.approx(110 * (1 - P.STOP) * (1 - D.SLIPPAGE))
+
+
+def test_it_only_buys():
+    assert P.pick_of(np.array([0.001, -0.05, np.nan, 0.002])) == 3   # not the big expected fall
+    assert P.pick_of(np.array([-0.01, -0.002])) == 1
+    assert P.pick_of(np.array([np.nan, np.nan])) is None
 
 
 def test_walk_forward_fits_only_on_earlier_sessions(w, monkeypatch):
@@ -176,7 +186,7 @@ def test_picks_only_fo_stocks_and_keeps_the_earlier_record_apart(w, tmp_path, mo
     assert P.update(path, True, *c, ind, set(), fo=[], log=quiet) is None  # no list at all: leave the page as it is
     fo = [s for s in ip.symbols if int(s[1:]) < 30]
     out = json.loads(json.dumps(P.update(path, True, *c, ind, set(), fo=fo + ["NOTLISTED"], log=quiet), allow_nan=False))
-    assert out["earlier"] == [{"list": "the 300 most traded stocks", "record": [row]}] and out["record"] == []
+    assert out["earlier"] == [{"list": "the 300 most traded stocks, to buy or short-sell", "record": [row]}] and out["record"] == []
     assert "old" not in out["model"] and "old" not in out["test"]  # the old method's model and test are gone
     assert {r[0] for r in out["inputs"]["stocks"]} == set(fo) and {d[1] for d in out["test"]["days"]} <= set(fo)
     assert out["model"]["trained"]["rows"] <= len(fo) * len(c[0].dates)
@@ -217,8 +227,9 @@ def test_page_scores_and_follows_like_the_engine(w, tmp_path):
       const feeds = {json.dumps(feeds)}, nifty = PL.slots({json.dumps(nfeed)}, day);
       const sess = Object.fromEntries(Object.entries(feeds).map(([k, f]) => [k, PL.slots(f, day)]));
       const r = PL.score({json.dumps(inputs)}, {json.dumps(model)}, {json.dumps(rules)}, sess, nifty);
-      const f = PL.follow(sess[r.pick.sym], r.pick.side, {P.STOP}, true, {P.VALUE});
-      console.log(JSON.stringify({{preds: Object.fromEntries(r.rows.filter(x => x.ok).map(x => [x.sym, x.pred])), pick: r.pick.sym, side: r.pick.side,
+      const f = PL.follow(sess[r.pick.sym], {P.STOP}, true, {P.VALUE});
+      const all = Object.fromEntries(Object.keys(sess).map(k => [k, PL.follow(sess[k], {P.STOP}, true, {P.VALUE})]).map(([k, x]) => [k, [x.state, x.exitTime, x.pnl]]));
+      console.log(JSON.stringify({{preds: Object.fromEntries(r.rows.filter(x => x.ok).map(x => [x.sym, x.pred])), pick: r.pick.sym, all,
         follow: {{state: f.state, pnl: f.pnl, time: f.exitTime}}}}));
     """)
     out = json.loads(subprocess.run([NODE, str(script)], capture_output=True, text=True, check=True).stdout)
@@ -230,6 +241,13 @@ def test_page_scores_and_follows_like_the_engine(w, tmp_path):
     for s, p in py.items():
         assert out["preds"][s] == pytest.approx(p, abs=2e-5)
     pk = P.session_pick(h, model, t)
-    assert out["pick"] == pk["sym"] and out["side"] == pk["side"]
+    assert out["pick"] == pk["sym"] and pk["side"] == 1
+    kinds = set()
+    for j, s in enumerate(h.symbols):  # every stock's day is followed the same way
+        r = P.simulate(h, t, j)
+        kinds.add(r["how"])
+        assert out["all"][s][0] == ("time" if r["how"] == "3:10 PM" else "stop") and out["all"][s][1] == r["exit_time"], s
+        assert out["all"][s][2] == pytest.approx(r["pnl"], abs=0.01 + 1e-4 * r["shares"]), s  # the feed's prices are rounded to 4 decimals
+    assert kinds == {"stop-loss", "trailing stop", "3:10 PM"}
     assert out["follow"]["pnl"] == pytest.approx(pk["pnl"], abs=0.05)
-    assert out["follow"]["state"] == ("stop" if pk["how"] == "stop-loss" else "time") and out["follow"]["time"] == pk["exit_time"]
+    assert out["follow"]["state"] == ("time" if pk["how"] == "3:10 PM" else "stop") and out["follow"]["time"] == pk["exit_time"]

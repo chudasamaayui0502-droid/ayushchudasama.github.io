@@ -1580,7 +1580,7 @@ def main(argv=None) -> int:
     curve = MK.volume_curve(ip_scan) or MK.DEFAULT_CURVE
     write_json(scan_path, MK.payload(big, base, names, test_now, curve, len(ip_scan.symbols) if ip_scan is not None else 0))
 
-    # the day's best intraday trade (an F&O stock, picked live at 9:30 on the page): its test, practice record and inputs
+    # the day's best intraday trade (an F&O stock, picked live at 9:21 on the page): its test, practice record and inputs
     n5 = DT.fetch_bars(DT.INDEX_SYMBOLS["nifty"], DP.HISTORY_DAYS if full else DP.RECENT_DAYS, kind="index")
     nifty_ip = DT.to_sessions({"NIFTY": n5}) if n5 is not None and len(n5) else None
     next_day = str((big.dates[-1] + pd.offsets.BDay(1)).date())

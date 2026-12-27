@@ -1,26 +1,28 @@
 #!/usr/bin/env python3
-"""The day's best intraday trade, picked at 9:30 AM.
+"""The day's best intraday trade, picked at 9:21 AM: a stock to buy, never a short-sale.
 
 Only stocks with futures and options (about 200): the largest and easiest to
-trade, and without the fixed daily price limits that can trap a short-sale.
+trade.
 (Today's F&O list is used for the whole test year, which flatters the test a
 little: a stock often joins the list after a strong run.)
 
-Every session, for each of them: 31 numbers per stock (the opening
-gap, the first 15 minutes' move, range, volume and VWAP, the stock against the
-Nifty and its own sector, and its daily chart: returns over 1-60 days, distance
-from its 20/50/200-day averages, RSI, volatility, 52-week high/low, ...). A
-ridge regression, fitted on past sessions only, turns them into the expected
-move from about 9:35 AM to 3:10 PM. The stock with the biggest expected move,
-up or down, is the pick: buy if up, short-sell if down, with a 1.5% stop-loss,
-out by 3:10 PM.
+Every session, for each of them: 31 numbers per stock (the opening gap, the
+first 5 minutes' move, range, volume and VWAP, the stock against the Nifty and
+its own sector, and its daily chart: returns over 1-60 days, distance from its
+20/50/200-day averages, RSI, volatility, 52-week high/low, ...). A ridge
+regression, fitted on past sessions only, turns them into the expected move
+from about 9:25 AM to 3:10 PM. The stock with the highest expected move is
+bought. It is sold when the price falls 1.5% below its highest price since the
+buy (a stop-loss that moves up with the price), else at 3:10 PM.
+
+(Names like r15 are from the first version, which read 15 minutes.)
 
 The honest test: a walk-forward over the last year of 5-minute prices (the
 model is refitted every 21 sessions on earlier sessions only), at Rs 10,000 a
 trade with Groww intraday charges and 0.05% slippage each way. The page shows
 that record next to a live practice record that grows one session at a time.
 
-The page computes the same numbers live at 9:30 from data/daypick.json
+The page computes the same numbers live at 9:21 from data/daypick.json
 (stocks/picklogic.js; Node checks it against this file).
 """
 from __future__ import annotations
@@ -43,9 +45,9 @@ MARKET = ["n_gap", "n_r15", "n_trend", "n_ret1"]
 FEATURES = DAILY + INTRA + INTER + MARKET
 
 UNIVERSE = 300            # at most this many of the F&O stocks, the most traded first (20-day median value, the evening before)
-DECIDE_BARS = 3           # 9:15, 9:20, 9:25: the first 15 minutes
-ENTRY_BAR = 3             # bought at the 9:30 bar's close (~9:35): the feed is about a minute behind, then you act
-STOP = 0.015
+DECIDE_BARS = 1           # the 9:15 bar: the first 5 minutes
+ENTRY_BAR = 1             # bought at the 9:20 bar's close (~9:25): the feed is about a minute behind, then you act
+STOP = 0.015              # sold this far below the highest price since the buy
 VALUE = 10_000.0          # Rs per trade for the record (charges are a bigger share of small trades)
 ALPHA = 0.01              # ridge penalty
 CLIP_Z = 5.0
@@ -54,13 +56,13 @@ FIRST_TEST = 100          # sessions before the walk-forward's first test sessio
 REFIT_EVERY = 21
 MIN_TRAIN_ROWS = 1000      # stock-sessions needed before a test session can be picked
 MIN_FIT_ROWS = 5000        # ... and for the weekly refit of the model the page uses
-VOL_DAYS = 20             # sessions for the normal first-15-minute volume (at least 10)
+VOL_DAYS = 20             # sessions for the normal first-5-minute volume (at least 10)
 MAX_PRICE, MIN_PRICE = 9000.0, 20.0   # one share must fit in Rs 10,000
 MAX_GAP = 0.15
-SCHEMA = 2                # 2: F&O stocks only
-EARLIER_LISTS = {1: "the 300 most traded stocks"}   # what an older schema picked from
+SCHEMA = 3                # 2: F&O stocks only; 3: buys only, at 9:25, with a trailing stop
+EARLIER_LISTS = {1: "the 300 most traded stocks, to buy or short-sell", 2: "F&O stocks, to buy or short-sell"}   # what an older schema picked from
 HISTORY_DAYS = 400        # calendar days of 5-minute prices for the weekly test (the feed keeps about a year)
-RECENT_DAYS = 45          # on other evenings: enough sessions for the normal first-15-minute volume
+RECENT_DAYS = 45          # on other evenings: enough sessions for the normal first-5-minute volume
 
 
 # --------------------------------------------------------------------------
@@ -131,7 +133,7 @@ def market_daily(nifty: D.Daily) -> dict:
 # --------------------------------------------------------------------------
 
 def first15(O, H, L, C, V):
-    """[stock] open, 15-min close, high, low, volume, VWAP from bars 0..2 ([bar, stock] arrays)."""
+    """[stock] open, close, high, low, volume and VWAP of the first DECIDE_BARS bars ([bar, stock] arrays)."""
     o, c = O[0], C[DECIDE_BARS - 1]
     with np.errstate(invalid="ignore", divide="ignore"):
         hi, lo = np.max(H[:DECIDE_BARS], axis=0), np.min(L[:DECIDE_BARS], axis=0)
@@ -143,7 +145,7 @@ def first15(O, H, L, C, V):
 
 def sector_rel(r15, industry, n_r15):
     """r15 minus the average r15 of the other stocks in its industry (3+ stocks with a
-    15-minute move); the Nifty's move when there are fewer or no industry."""
+    first move); the Nifty's move when there are fewer or no industry."""
     out = r15 - n_r15
     fin = np.isfinite(r15)
     for g in set(industry) - {""}:
@@ -172,7 +174,7 @@ def intraday_features(o, c, hi, lo, v, vwap, v15avg, pclose, atr, n_gap, n_r15, 
 
 
 def normal_volume(w: np.ndarray) -> np.ndarray:
-    """[stock] average first-15-minute volume over the sessions in `w` ([session, stock]);
+    """[stock] average first-minutes volume over the sessions in `w` ([session, stock]);
     NaN with fewer than 10 sessions."""
     if not len(w):
         return np.full(w.shape[1], np.nan)
@@ -190,8 +192,8 @@ class History:
     dates: pd.DatetimeIndex
     symbols: list
     F: np.ndarray        # [session, stock, feature]
-    ok: np.ndarray       # [session, stock] usable at 9:30
-    fwd: np.ndarray      # gross move ~9:35 -> 3:10
+    ok: np.ndarray       # [session, stock] usable when deciding
+    fwd: np.ndarray      # gross move from the entry bar's close to 3:10
     O: np.ndarray
     H: np.ndarray
     L: np.ndarray
@@ -216,7 +218,7 @@ def build_history(ip: D.Intraday, nifty_ip: D.Intraday, daily: D.Daily, nifty_da
     df = daily_features(daily)
     mk = market_daily(nifty_daily)
     ind = np.array([industry.get(s, "") or "" for s in syms])
-    # the normal first-15-minute volume: the average of the sessions before
+    # the normal first-5-minute volume: the average of the sessions before
     v15 = np.nansum(V[:, :DECIDE_BARS], axis=1)
     v15 = np.where(np.isfinite(O[:, 0]), v15, np.nan)
     v15avg = np.full_like(v15, np.nan)
@@ -284,40 +286,38 @@ def predict(model: dict, X: np.ndarray) -> np.ndarray:
     return Z @ np.asarray(model["w"]) + model["b"]
 
 
-def pick_of(pred: np.ndarray) -> tuple[int, int] | None:
-    """(stock, side) with the biggest expected move; side +1 buy, -1 short-sell."""
-    if not np.isfinite(pred).any():
-        return None
-    s = int(np.nanargmax(np.abs(pred)))
-    return s, (1 if pred[s] > 0 else -1)
+def pick_of(pred: np.ndarray) -> int | None:
+    """The stock with the highest expected move. Buys only: never a short-sale."""
+    return int(np.nanargmax(pred)) if np.isfinite(pred).any() else None
 
 
-def simulate(h: History, t: int, s: int, side: int, stop: float = STOP, value: float = VALUE) -> dict:
-    """Bought (or short-sold) at the 9:30 bar's close; stop-loss from the next bar;
-    out at 3:10 PM. A stop jumped over between bars fills at that bar's open."""
-    e = h.C[t, ENTRY_BAR, s] * (1 + D.SLIPPAGE * side)
-    sp = e * (1 - side * stop)
+def simulate(h: History, t: int, s: int, stop: float = STOP, value: float = VALUE) -> dict:
+    """Bought at the entry bar's close. From the next bar, sold when the price falls `stop`
+    below the highest price since the buy (so the stop-loss moves up with the price, never
+    down), else at 3:10 PM. A stop jumped over between bars fills at that bar's open."""
+    e = h.C[t, ENTRY_BAR, s] * (1 + D.SLIPPAGE)
+    sp = e * (1 - stop)
     px, kind, when = None, "3:10 PM", D.EXIT_BAR
     for b in range(ENTRY_BAR + 1, D.EXIT_BAR):
         lo, hi, o = h.L[t, b, s], h.H[t, b, s], h.O[t, b, s]
         if not np.isfinite(lo):
             continue
-        if (side > 0 and lo <= sp) or (side < 0 and hi >= sp):
-            px = o if ((side > 0 and o < sp) or (side < 0 and o > sp)) else sp
-            kind, when = "stop-loss", b
+        if lo <= sp:
+            px, kind, when = min(o, sp), "stop-loss" if sp < e else "trailing stop", b
             break
+        sp = max(sp, hi * (1 - stop))
     if px is None:
         px = float(exit_prices(h.O[t:t + 1, :, s:s + 1], h.C[t:t + 1, :, s:s + 1])[0, 0])
-    px *= (1 - D.SLIPPAGE * side)
+    px *= (1 - D.SLIPPAGE)
     sh = float(D.shares_for(value, e))
-    pnl = float(D.trade_pnl(sh, e, px, side)) if sh >= 1 else 0.0
+    pnl = float(D.trade_pnl(sh, e, px, 1)) if sh >= 1 else 0.0
     return {"entry": float(e), "exit": float(px), "shares": sh, "pnl": pnl, "net": pnl / (sh * e) if sh >= 1 else 0.0,
-            "gross": side * (px / e - 1), "how": kind, "exit_time": D.bar_time(when)}
+            "gross": px / e - 1, "how": kind, "exit_time": D.bar_time(when)}
 
 
 def random_day(h: History, t: int, stop: float = STOP) -> float:
-    """What a random pick (any usable stock, either side) earns on average that session."""
-    nets = [simulate(h, t, s, side, stop)["net"] for s in np.nonzero(h.ok[t])[0] for side in (1, -1)]
+    """What buying a random usable stock earns on average that session."""
+    nets = [simulate(h, t, s, stop)["net"] for s in np.nonzero(h.ok[t])[0]]
     return float(np.mean(nets)) if nets else float("nan")
 
 
@@ -327,13 +327,12 @@ def session_pick(h: History, model: dict, t: int) -> dict | None:
     if not m.any():
         return None
     pred[m] = predict(model, h.F[t][m])
-    pk = pick_of(pred)
-    if pk is None:
+    s = pick_of(pred)
+    if s is None:
         return None
-    s, side = pk
-    order = np.argsort(-np.abs(np.nan_to_num(pred)))[:5]
-    r = simulate(h, t, s, side)
-    return {"date": str(h.dates[t].date()), "sym": h.symbols[s], "side": side, "pred": float(pred[s]), **r,
+    order = np.argsort(-np.nan_to_num(pred, nan=-np.inf))[:5]
+    r = simulate(h, t, s)
+    return {"date": str(h.dates[t].date()), "sym": h.symbols[s], "side": 1, "pred": float(pred[s]), **r,
             "runners": [[h.symbols[k], float(pred[k])] for k in order[1:] if np.isfinite(pred[k])]}
 
 
@@ -371,7 +370,7 @@ def walk_forward(h: History, log=print) -> dict:
 # --------------------------------------------------------------------------
 
 def next_inputs(h_daily: D.Daily, nifty_daily: D.Daily, ip: D.Intraday, industry: dict, skip: set) -> dict:
-    """Per stock (tomorrow's universe): yesterday's close, ATR, normal first-15-minute
+    """Per stock (tomorrow's universe): yesterday's close, ATR, normal first-5-minute
     volume, industry and the 15 daily numbers, as of the latest close."""
     daily = weekdays_only(h_daily)
     nd = weekdays_only(nifty_daily)
@@ -380,7 +379,7 @@ def next_inputs(h_daily: D.Daily, nifty_daily: D.Daily, ip: D.Intraday, industry
     last = len(daily.dates) - 1
     turn = df["turn20"][last]
     order = [int(k) for k in np.argsort(-np.nan_to_num(turn, nan=-1.0), kind="stable") if np.isfinite(turn[k])][:UNIVERSE]
-    # normal first-15-minute volume over the last sessions in the 5-minute data
+    # normal first-5-minute volume over the last sessions in the 5-minute data
     v15avg = {}
     if ip is not None and len(ip.dates):
         V, O = ip.V, ip.O
@@ -431,7 +430,7 @@ def update(path: Path, full: bool, ip: D.Intraday | None, nifty_ip: D.Intraday |
                                        for a in (daily.open, daily.high, daily.low, daily.close, daily.volume)))
     h = build_history(ip, nifty_ip, sub, nifty_daily, industry)
     out = {"schema": SCHEMA, "generated_at": dt.datetime.now(S.IST).isoformat(timespec="minutes"),
-           "features": FEATURES, "rules": {"list": "fo", "universe": UNIVERSE, "decide": "09:30", "entry": "09:35", "exit": D.bar_time(D.EXIT_BAR),
+           "features": FEATURES, "rules": {"list": "fo", "universe": UNIVERSE, "decide": D.bar_time(DECIDE_BARS), "entry": D.bar_time(ENTRY_BAR + 1), "side": "buy", "exit": D.bar_time(D.EXIT_BAR),
                                            "stop": STOP, "value": VALUE, "slippage": D.SLIPPAGE, "max_price": MAX_PRICE,
                                            "min_price": MIN_PRICE, "max_gap": MAX_GAP},
            "model": old.get("model"), "test": old.get("test"), "record": old.get("record", []),
