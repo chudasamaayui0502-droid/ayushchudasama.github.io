@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
 """The day's best intraday trade, picked at 9:30 AM.
 
-Every session, for the most traded stocks: 31 numbers per stock (the opening
+Only stocks with futures and options (about 200): the largest and easiest to
+trade, and without the fixed daily price limits that can trap a short-sale.
+(Today's F&O list is used for the whole test year, which flatters the test a
+little: a stock often joins the list after a strong run.)
+
+Every session, for each of them: 31 numbers per stock (the opening
 gap, the first 15 minutes' move, range, volume and VWAP, the stock against the
 Nifty and its own sector, and its daily chart: returns over 1-60 days, distance
 from its 20/50/200-day averages, RSI, volatility, 52-week high/low, ...). A
@@ -37,7 +42,7 @@ INTER = ["r15xn", "gapxn", "r15xrv"]
 MARKET = ["n_gap", "n_r15", "n_trend", "n_ret1"]
 FEATURES = DAILY + INTRA + INTER + MARKET
 
-UNIVERSE = 300            # the most traded stocks (20-day median value), as known the evening before
+UNIVERSE = 300            # at most this many of the F&O stocks, the most traded first (20-day median value, the evening before)
 DECIDE_BARS = 3           # 9:15, 9:20, 9:25: the first 15 minutes
 ENTRY_BAR = 3             # bought at the 9:30 bar's close (~9:35): the feed is about a minute behind, then you act
 STOP = 0.015
@@ -52,7 +57,8 @@ MIN_FIT_ROWS = 5000        # ... and for the weekly refit of the model the page 
 VOL_DAYS = 20             # sessions for the normal first-15-minute volume (at least 10)
 MAX_PRICE, MIN_PRICE = 9000.0, 20.0   # one share must fit in Rs 10,000
 MAX_GAP = 0.15
-SCHEMA = 1
+SCHEMA = 2                # 2: F&O stocks only
+EARLIER_LISTS = {1: "the 300 most traded stocks"}   # what an older schema picked from
 HISTORY_DAYS = 400        # calendar days of 5-minute prices for the weekly test (the feed keeps about a year)
 RECENT_DAYS = 45          # on other evenings: enough sessions for the normal first-15-minute volume
 
@@ -394,19 +400,29 @@ def next_inputs(h_daily: D.Daily, nifty_daily: D.Daily, ip: D.Intraday, industry
 
 
 def update(path: Path, full: bool, ip: D.Intraday | None, nifty_ip: D.Intraday | None, daily: D.Daily,
-           nifty_daily: D.Daily | None, industry: dict, skip: set, log=print) -> dict | None:
+           nifty_daily: D.Daily | None, industry: dict, skip: set, fo: list | None = None, log=print) -> dict | None:
     """Full run: refit on the whole year and redo the walk-forward test. Every run:
     add the sessions not yet in the practice record (picked with the model as it
-    was before them), and the next session's inputs."""
+    was before them), and the next session's inputs. `fo`: the F&O stocks, the only
+    ones picked from; without it, the list saved last time. A record made by an
+    older method is kept apart, under "earlier"."""
     try:
         old = json.loads(path.read_text())
-        if old.get("schema") != SCHEMA:
-            old = {}
     except Exception:
         old = {}
+    if old.get("schema") != SCHEMA:
+        earlier = [{"list": EARLIER_LISTS.get(old.get("schema"), "an earlier list"), "record": old["record"]}] if old.get("record") else []
+        old = {"earlier": old.get("earlier", []) + earlier}
+    fo = sorted(fo or old.get("fo") or [])
+    if not fo:
+        log("Daily pick not updated: no F&O list.")
+        return None
     if nifty_daily is None or ip is None or nifty_ip is None:
         log("Daily pick not updated: missing prices.")
         return None
+    j = [k for k, x in enumerate(daily.symbols) if x in set(fo)]
+    daily = D.Daily(daily.dates, [daily.symbols[k] for k in j],
+                    *(a[:, j] for a in (daily.open, daily.high, daily.low, daily.close, daily.volume)))
     syms = [x for x in ip.symbols if x in set(daily.symbols)]
     if syms != list(ip.symbols):
         j = [ip.symbols.index(x) for x in syms]
@@ -415,10 +431,11 @@ def update(path: Path, full: bool, ip: D.Intraday | None, nifty_ip: D.Intraday |
                                        for a in (daily.open, daily.high, daily.low, daily.close, daily.volume)))
     h = build_history(ip, nifty_ip, sub, nifty_daily, industry)
     out = {"schema": SCHEMA, "generated_at": dt.datetime.now(S.IST).isoformat(timespec="minutes"),
-           "features": FEATURES, "rules": {"universe": UNIVERSE, "decide": "09:30", "entry": "09:35", "exit": D.bar_time(D.EXIT_BAR),
+           "features": FEATURES, "rules": {"list": "fo", "universe": UNIVERSE, "decide": "09:30", "entry": "09:35", "exit": D.bar_time(D.EXIT_BAR),
                                            "stop": STOP, "value": VALUE, "slippage": D.SLIPPAGE, "max_price": MAX_PRICE,
                                            "min_price": MIN_PRICE, "max_gap": MAX_GAP},
-           "model": old.get("model"), "test": old.get("test"), "record": old.get("record", [])}
+           "model": old.get("model"), "test": old.get("test"), "record": old.get("record", []),
+           "earlier": old.get("earlier", []), "fo": fo}
     if full and h.ok.sum() >= MIN_FIT_ROWS:
         out["test"] = walk_forward(h, log)
         model = fit(h.F[h.ok], h.fwd[h.ok])

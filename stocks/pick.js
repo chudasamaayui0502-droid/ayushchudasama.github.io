@@ -1,7 +1,7 @@
 'use strict';
 
 // The day's best intraday trade: picked live at about 9:31 AM from the first
-// 15 minutes of the 300 most traded stocks (PickLogic, the same rules as
+// 15 minutes of the F&O stocks (PickLogic, the same rules as
 // screener/daypick.py), then followed every minute until 3:10 PM.
 (() => {
   const PL = window.PickLogic, LL = window.LiveLogic;
@@ -34,6 +34,7 @@
   const word = side => (side > 0 ? 'BUY' : 'SHORT-SELL');
   const pctTxt = x => G.spct(x, 2);
   const rules = () => DP.rules;
+  const listTxt = () => `${DP.inputs?.stocks?.length || ''} ${DP.rules.list === 'fo' ? 'F&amp;O stocks (large companies with futures and options, the easiest to buy and short-sell)' : 'most traded stocks'}`.trim();
 
   // The sessions in the Nifty's 5-minute feed: the latest one and the one before (the feed's
   // made-up bar on days with no session is dropped by LiveLogic.bars).
@@ -135,21 +136,34 @@
     const t = DP.test;
     if (!t || !t.sessions) return '<p class="muted">The test of this method runs with the next weekly update.</p>';
     return `<p>Tested on the past year, the way you would have used it (the model only knew the months before each day; ${G.inr(t.value)} a trade,
-      Groww charges): <b>${t.sessions}</b> days, <b class="${G.cls(t.avg_net)}">${pctTxt(t.avg_net)}</b> a trade on average,
+      Groww charges): <b>${t.sessions}</b> days, <b class="${G.cls(t.avg_net)}">${pctTxt(t.avg_net)}</b> a trade on average (${pctTxt(t.avg_gross)} before charges),
       <b class="${G.cls(t.total)}">${G.signedInr(t.total)}</b> in total, ${G.pct(t.win_rate, 0)} of days made money.
       Picking a random stock instead: ${pctTxt(t.random_avg_net)} a trade (${G.signedInr(t.random_total)}).</p>`;
   }
+  // days, days that made money, total, and the total without the single best day (one lucky day isn't skill)
+  function tally(r) {
+    const total = r.reduce((a, x) => a + x.pnl, 0);
+    return { n: r.length, won: r.filter(x => x.pnl > 0).length, total, rest: total - Math.max(0, ...r.map(x => x.pnl)) };
+  }
+  const restTxt = t => (t.n > 1 && t.total > 0 ? ` (<b class="${G.cls(t.rest)}">${G.signedInr(t.rest)}</b> without its best day)` : '');
+  function earlierLine() {
+    return (DP.earlier || []).filter(e => e.record?.length).map(e => {
+      const t = tally(e.record), r = e.record;
+      return `<p class="muted"><small>Before that it picked from ${G.esc(e.list)}: ${G.fmtDay(r[0].date)} to ${G.fmtDay(r[r.length - 1].date)}, ${t.n} days, ${t.won} made money,
+        ${G.signedInr(t.total)} in total${restTxt(t)}. It now picks only F&amp;O stocks, so its record started again.</small></p>`;
+    }).join('');
+  }
   function recordLine() {
     const r = DP.record || [];
-    if (!r.length) return '<p class="muted">Its practice record starts with the next trading day.</p>';
-    const tot = r.reduce((a, x) => a + x.pnl, 0), won = r.filter(x => x.pnl > 0).length;
+    if (!r.length) return `<p class="muted">Its practice record starts with the next trading day.</p>${earlierLine()}`;
+    const t = tally(r), tot = t.total, won = t.won;
     const last = r[r.length - 1];
     return `<p>Practice record since ${G.fmtDay(r[0].date)}: <b>${r.length}</b> day${r.length === 1 ? '' : 's'}, ${won} made money,
-      <b class="${G.cls(tot)}">${G.signedInr(tot)}</b> in total at ${G.inr(DP.rules.value)} a trade. Latest (${G.fmtDay(last.date)}):
-      ${word(last.side).toLowerCase()} ${G.esc(last.sym)}, <span class="${G.cls(last.pnl)}">${G.signedInr(last.pnl)}</span> (${last.how}).</p>`;
+      <b class="${G.cls(tot)}">${G.signedInr(tot)}</b> in total${restTxt(t)} at ${G.inr(DP.rules.value)} a trade. Latest (${G.fmtDay(last.date)}):
+      ${word(last.side).toLowerCase()} ${G.esc(last.sym)}, <span class="${G.cls(last.pnl)}">${G.signedInr(last.pnl)}</span> (${last.how}).</p>${earlierLine()}`;
   }
-  const practice = () => !(DP.test?.avg_net > 0) || (DP.record || []).length < 40
-    || (DP.record || []).reduce((a, x) => a + x.pnl, 0) <= 0;
+  // a real recommendation only after a profitable test and 40+ days whose profit doesn't hang on one day
+  const practice = () => !(DP.test?.avg_net > 0) || (DP.record || []).length < 40 || tally(DP.record).rest <= 0;
 
   function pickCard() {
     const v = store.get(), s = st.sess, c = clock(), r = st.follow;
@@ -164,7 +178,7 @@
       const stale = s && s.day === c.day && DP.inputs.as_of < s.prev;
       return `${past}${holiday ? '<p>No trading today (a market holiday?).</p>' : ''}<h2>Picked at about 9:31 AM ${when}</h2>
         ${stale ? `<p class="error">Last night's numbers are from ${G.fmtDay(DP.inputs.as_of)}, not the session before today, so today's pick can't be made.</p>`
-          : `<p>At 9:31 the page reads the first 15 minutes of the ${DP.inputs.stocks.length} most traded stocks, works out ${DP.features.length} numbers for each,
+          : `<p>At 9:31 the page reads the first 15 minutes of the ${listTxt()}, works out ${DP.features.length} numbers for each,
             and picks the one the model expects to move most by 3:10 PM, up (buy) or down (short-sell). Keep this tab open, or turn alerts on.</p>`}
         ${st.progress ? `<p class="num">Reading charts… ${st.progress.done} of ${st.progress.of}</p>` : ''}`;
     }
@@ -210,7 +224,7 @@
     const sum = $('#dayPickSummary');
     if (sum) {
       sum.innerHTML = !DP.model ? '' : `<div class="card"><span class="label">Best trade of the day${practice() ? ' · practice' : ''}</span>
-        <p>Every trading day at about 9:31 AM, the <b>Live</b> tab picks one intraday trade from the ${DP.inputs?.stocks?.length || 300} most traded stocks
+        <p>Every trading day at about 9:31 AM, the <b>Live</b> tab picks one intraday trade from the ${listTxt()}
           and follows it until 3:10 PM.</p>
         ${testLine()}${recordLine()}
         <div class="btn-row"><button type="button" class="btn small" data-goto-live>Open the Live tab</button></div></div>`;

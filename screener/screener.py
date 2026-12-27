@@ -52,6 +52,7 @@ PERIODS = [
     ("test", "2023-07-01", None),
 ]
 CAPITALS = [1000, 2000, 5000, 10000, 25000, 50000, 100000]
+BEAT_RANDOM = 0.95        # a plan must beat this share of random runs in the final test, or its profit may be luck
 TARGETS = (0.05, 0.08, 0.12, 0.20)
 STOPS = (0.04, 0.07, 0.10)
 HOLDS = (10, 20, 40)  # trading days
@@ -1146,7 +1147,7 @@ def run_backtest(p: Panel, signals, bench: pd.DataFrame | None, log=print, previ
                 verdict = "unproven"
             elif b and t["final"] < b["final"]:
                 verdict = "below_index"
-            elif random and random["beat_pct"] < 0.6:
+            elif not random or random["beat_pct"] < BEAT_RANDOM:
                 verdict = "luck"
             else:
                 verdict = "good"
@@ -1579,13 +1580,13 @@ def main(argv=None) -> int:
     curve = MK.volume_curve(ip_scan) or MK.DEFAULT_CURVE
     write_json(scan_path, MK.payload(big, base, names, test_now, curve, len(ip_scan.symbols) if ip_scan is not None else 0))
 
-    # the day's best intraday trade (picked live at 9:30 on the page): its test, practice record and inputs
+    # the day's best intraday trade (an F&O stock, picked live at 9:30 on the page): its test, practice record and inputs
     n5 = DT.fetch_bars(DT.INDEX_SYMBOLS["nifty"], DP.HISTORY_DAYS if full else DP.RECENT_DAYS, kind="index")
     nifty_ip = DT.to_sessions({"NIFTY": n5}) if n5 is not None and len(n5) else None
     next_day = str((big.dates[-1] + pd.offsets.BDay(1)).date())
     actions = DT.fetch_corporate_actions(big.dates[-1].date(), big.dates[-1].date() + dt.timedelta(days=7)) or []
     skip = {sym for sym, day, _ in actions if day == next_day}
-    pick = DP.update(daypick_path, full, ip_scan, nifty_ip, DT.to_daily(raw, live_syms), nifty_daily, industry, skip)
+    pick = DP.update(daypick_path, full, ip_scan, nifty_ip, DT.to_daily(raw, live_syms), nifty_daily, industry, skip, fo=MK.load_fo())
     if pick:
         write_json(daypick_path, pick)
 

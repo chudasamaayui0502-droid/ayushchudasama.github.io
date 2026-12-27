@@ -11,6 +11,7 @@ scanner, and names for "Check a stock".
 from __future__ import annotations
 
 import datetime as dt
+import csv
 import io
 import sys
 import time
@@ -25,6 +26,7 @@ import screener as S
 
 HERE = Path(__file__).resolve().parent
 ALL_URL = "https://nsearchives.nseindia.com/content/equities/EQUITY_L.csv"
+FO_URL = "https://nsearchives.nseindia.com/content/fo/fo_mktlots.csv"
 FALLBACK_ALL = HERE / "nse_equity_fallback.csv"
 THREADS = 8
 SCAN_DAYS = 1000         # calendar days (~690 sessions): 52-week highs, 200-day averages, and settled MACD/ADX averages
@@ -62,6 +64,29 @@ def load_all() -> pd.DataFrame:
         print(f"Using saved NSE equity list ({exc})", file=sys.stderr)
         out = pd.read_csv(FALLBACK_ALL)
     return out.drop_duplicates("Symbol").reset_index(drop=True)
+
+
+def parse_fo(raw: str) -> list[str]:
+    """The stocks in NSE's F&O lot-size file (the index contracts come first, then a
+    heading row, then one row per stock: name, symbol, lot size per month)."""
+    rows = [[c.strip() for c in r] for r in csv.reader(io.StringIO(raw))]
+    start = next((i for i, r in enumerate(rows) if r and "individual securities" in r[0].lower()), None)
+    if start is None:
+        raise ValueError("unexpected NSE F&O list")
+    out = sorted({r[1] for r in rows[start + 1:] if len(r) > 2 and r[1] and any(c.isdigit() for c in r[2:])})
+    if len(out) < 100:
+        raise ValueError(f"only {len(out)} stocks in NSE's F&O list")
+    return out
+
+
+def load_fo() -> list[str]:
+    """Stocks with futures and options today; [] when NSE doesn't answer (the caller keeps its last list)."""
+    try:
+        req = urllib.request.Request(FO_URL, headers={"User-Agent": "Mozilla/5.0"})
+        return parse_fo(urllib.request.urlopen(req, timeout=30).read().decode("utf-8"))
+    except Exception as exc:
+        print(f"NSE's F&O list not loaded ({exc})", file=sys.stderr)
+        return []
 
 
 CHUNK = 100       # stocks per batch

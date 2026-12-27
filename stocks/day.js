@@ -19,9 +19,9 @@
   };
   const VERDICT = {
     good: ['good', 'Passed every test',
-      'It made money after charges in both picking periods and in the final test, and did better than most random trades with the same rules. Past results still don’t guarantee future profit, so start small.'],
+      'It made money after charges in both picking periods and in the final test, and did better than at least 95% of random trades with the same rules. Past results still don’t guarantee future profit, so start small.'],
     luck: ['warn', 'Made money, but it may be luck',
-      'It made money in the final test, but random trades with the same stop-loss, target and money often did about as well. Practise on paper first.'],
+      'It made money in the final test, but too many random trades with the same stop-loss, target and money did as well or better (a real edge should beat at least 95% of them). Practise on paper first.'],
     recent_only: ['warn', 'Worked this year, but not over 11 years',
       'It made money in the 5-minute tests, but on daily prices from 2015 its basic idea lost money. It may have been a lucky year. Practise on paper first.'],
     unproven: ['bad', 'No day-trading setup passed at this amount',

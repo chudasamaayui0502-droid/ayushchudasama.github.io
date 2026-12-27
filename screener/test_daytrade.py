@@ -576,3 +576,14 @@ def test_page_charges_match_the_engine(tmp_path):
         assert b == pytest.approx(float(D.buy_charges(v)), abs=1e-9)
         assert s == pytest.approx(float(D.sell_charges(v)), abs=1e-9)
         assert sh == float(D.shares_for(v, 97.3))
+
+
+def test_only_a_plan_that_clearly_beats_random_trades_is_called_good():
+    fine, bad = {"n": 50, "avg": 0.001}, {"n": 50, "avg": -0.001}
+    r = lambda beat: {"beat_pct": beat}
+    assert D.verdict_for(True, True, r(0.96), fine) == "good"
+    assert D.verdict_for(True, True, r(0.65), fine) == "luck"   # 26 Dec 2026: this was called good
+    assert D.verdict_for(True, True, None, fine) == "luck"      # nothing to compare with
+    assert D.verdict_for(True, True, r(0.99), bad) == "recent_only"
+    assert D.verdict_for(True, False, r(0.99), fine) == "unproven"
+    assert D.verdict_for(False, True, r(0.99), fine) == "loss"

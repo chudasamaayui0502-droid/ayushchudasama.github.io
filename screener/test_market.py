@@ -153,3 +153,14 @@ def test_made_up_bar_on_a_day_without_session_is_dropped(tmp_path):
     assert out[2] == [[fri, 1]]          # a weekday holiday's made-up noon bar dropped
     assert out[3] == [[tue, 1]]
     assert out[4] == 3                   # daily charts are left alone
+
+
+def test_fo_list_reads_only_the_stocks():
+    head = "UNDERLYING ,SYMBOL ,DEC-26 ,JAN-27 \nNIFTY BANK ,BANKNIFTY ,30 ,30 \nDerivatives on Individual Securities,Symbol ,DEC-26 ,JAN-27 \n"
+    rows = [f"COMPANY {k} ,SYM{k} ,{100 + k} ,      " for k in range(120)]
+    got = MK.parse_fo(head + "\n".join(rows + ["GONE LTD ,GONE , , "]) + "\n")
+    assert len(got) == 120 and "SYM7" in got and "BANKNIFTY" not in got and "GONE" not in got
+    with pytest.raises(ValueError):
+        MK.parse_fo(head + rows[0])       # far too short
+    with pytest.raises(ValueError):
+        MK.parse_fo("<html>Access denied</html>")

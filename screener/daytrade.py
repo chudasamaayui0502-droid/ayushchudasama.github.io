@@ -679,6 +679,21 @@ def random_entries(ip: Intraday, prev: dict, per_day: dict, side: int, rng) -> E
     return Entries(d_a, s_a, np.full(len(d_a), ENTRY_BAR), pe, rng.random(len(d_a)), side)
 
 
+def verdict_for(made_money: bool, passed_picking: bool, random: dict | None, long_run: dict | None) -> str:
+    """The label on a plan. "good" (the only one shown without a practice warning) needs a profit in
+    the final test, in both picking periods and over 11 years of daily prices, and a final result
+    that few random trades with the same rules reach."""
+    if not made_money:
+        return "loss"
+    if not passed_picking:
+        return "unproven"
+    if long_run and long_run["n"] and long_run["avg"] <= 0:
+        return "recent_only"
+    if not random or random["beat_pct"] < S.BEAT_RANDOM:
+        return "luck"
+    return "good"
+
+
 def random_baseline(ip, prev, run: dict, side, stop, target, capital, margin, start, end,
                     runs=RANDOM_RUNS, seed=11) -> list[float]:
     """If random trades at 9:20 with the same exits, money and number of trades
@@ -813,16 +828,7 @@ def run_backtest(ip: Intraday, daily: Daily, nifty: Intraday | None, nifty_daily
                 random = {"runs": len(f), "median": float(np.median(f)), "p10": float(np.percentile(f, 10)),
                           "p90": float(np.percentile(f, 90)), "beat_pct": float((run["final"] > f).mean())}
             lr = long_run.get(sid)
-            if run["trades"] == 0 or run["final"] <= cap:
-                verdict = "loss"
-            elif not good:
-                verdict = "unproven"
-            elif random and random["beat_pct"] < 0.6:
-                verdict = "luck"
-            elif lr and lr["n"] and lr["avg"] <= 0:
-                verdict = "recent_only"
-            else:
-                verdict = "good"
+            verdict = verdict_for(run["trades"] > 0 and run["final"] > cap, bool(good), random, lr)
             chosen["example"] = run
             t = chosen["runs"]["test"]
             log(f"Rs {cap:>7,} x{margin}{'' if choice == 'best' else f' ({choice}% target)'}: {chosen['key']:<28} "
